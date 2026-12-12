@@ -1,0 +1,245 @@
+name: Build APK
+
+on:
+  push:
+    branches: [ main ]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up JDK
+        uses: actions/setup-java@v4
+        with:
+          java-version: '17'
+          distribution: 'temurin'
+
+      - name: Generate project files
+        run: |
+          mkdir -p app/src/main/java/com/example/nfcdemo
+          mkdir -p app/src/main/res/layout
+          mkdir -p app/src/main/res/values
+          mkdir -p app/src/main/res/xml
+
+          cat > settings.gradle << 'EOF'
+          include ':app'
+          rootProject.name = "NfcDemo"
+          EOF
+
+          cat > build.gradle << 'EOF'
+          buildscript {
+              repositories {
+                  google()
+                  mavenCentral()
+              }
+              dependencies {
+                  classpath 'com.android.tools.build:gradle:8.1.0'
+                  classpath 'org.jetbrains.kotlin:kotlin-gradle-plugin:1.9.10'
+              }
+          }
+          allprojects {
+              repositories {
+                  google()
+                  mavenCentral()
+              }
+          }
+          EOF
+
+          cat > app/build.gradle << 'EOF'
+          plugins {
+              id 'com.android.application'
+              id 'org.jetbrains.kotlin.android'
+          }
+          android {
+              namespace 'com.example.nfcdemo'
+              compileSdk 34
+              defaultConfig {
+                  applicationId "com.example.nfcdemo"
+                  minSdk 19
+                  targetSdk 34
+                  versionCode 1
+                  versionName "1.0"
+              }
+              buildTypes {
+                  release {
+                      minifyEnabled false
+                  }
+              }
+              compileOptions {
+                  sourceCompatibility JavaVersion.VERSION_1_8
+                  targetCompatibility JavaVersion.VERSION_1_8
+              }
+              kotlinOptions {
+                  jvmTarget = '1.8'
+              }
+          }
+          dependencies {
+              implementation 'androidx.appcompat:appcompat:1.6.1'
+              implementation 'org.jetbrains.kotlin:kotlin-stdlib:1.9.10'
+          }
+          EOF
+
+          cat > app/src/main/AndroidManifest.xml << 'EOF'
+          <?xml version="1.0" encoding="utf-8"?>
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+              <uses-permission android:name="android.permission.NFC" />
+              <uses-feature android:name="android.hardware.nfc" android:required="true" />
+              <application
+                  android:allowBackup="true"
+                  android:label="NfcDemo"
+                  android:theme="@style/Theme.AppCompat">
+                  <activity
+                      android:name=".MainActivity"
+                      android:exported="true">
+                      <intent-filter>
+                          <action android:name="android.intent.action.MAIN" />
+                          <category android:name="android.intent.category.LAUNCHER" />
+                      </intent-filter>
+                  </activity>
+                  <service
+                      android:name=".MyHostApduService"
+                      android:exported="true"
+                      android:permission="android.permission.BIND_NFC_SERVICE">
+                      <intent-filter>
+                          <action android:name="android.nfc.cardemulation.action.HOST_APDU_SERVICE" />
+                      </intent-filter>
+                      <meta-data
+                          android:name="android.nfc.cardemulation.host_apdu_service"
+                          android:resource="@xml/apduservice" />
+                  </service>
+              </application>
+          </manifest>
+          EOF
+
+          cat > app/src/main/res/xml/apduservice.xml << 'EOF'
+          <?xml version="1.0" encoding="utf-8"?>
+          <host-apdu-service xmlns:android="http://schemas.android.com/apk/res/android"
+              android:description="@string/service_name"
+              android:requireDeviceUnlock="false">
+              <aid-group android:description="@string/aid_group_description"
+                  android:category="other">
+                  <aid-filter android:name="F0010203040506" />
+              </aid-group>
+          </host-apdu-service>
+          EOF
+
+          cat > app/src/main/res/values/strings.xml << 'EOF'
+          <?xml version="1.0" encoding="utf-8"?>
+          <resources>
+              <string name="app_name">NfcDemo</string>
+              <string name="service_name">My Custom Card</string>
+              <string name="aid_group_description">Custom AID</string>
+          </resources>
+          EOF
+
+          cat > app/src/main/res/layout/activity_main.xml << 'EOF'
+          <?xml version="1.0" encoding="utf-8"?>
+          <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+              android:layout_width="match_parent"
+              android:layout_height="match_parent"
+              android:orientation="vertical"
+              android:padding="24dp">
+              <TextView
+                  android:id="@+id/resultText"
+                  android:layout_width="match_parent"
+                  android:layout_height="wrap_content"
+                  android:text="Поднеси NFC-метку к телефону"
+                  android:textSize="16sp" />
+          </LinearLayout>
+          EOF
+
+          cat > app/src/main/java/com/example/nfcdemo/MainActivity.kt << 'EOF'
+          package com.example.nfcdemo
+
+          import android.nfc.NfcAdapter
+          import android.nfc.Tag
+          import android.nfc.tech.Ndef
+          import android.os.Bundle
+          import android.widget.TextView
+          import androidx.appcompat.app.AppCompatActivity
+
+          class MainActivity : AppCompatActivity(), NfcAdapter.ReaderCallback {
+
+              private lateinit var nfcAdapter: NfcAdapter
+              private lateinit var resultText: TextView
+
+              override fun onCreate(savedInstanceState: Bundle?) {
+                  super.onCreate(savedInstanceState)
+                  setContentView(R.layout.activity_main)
+                  resultText = findViewById(R.id.resultText)
+                  nfcAdapter = NfcAdapter.getDefaultAdapter(this)
+              }
+
+              override fun onResume() {
+                  super.onResume()
+                  nfcAdapter.enableReaderMode(
+                      this,
+                      this,
+                      NfcAdapter.FLAG_READER_NFC_A or
+                          NfcAdapter.FLAG_READER_NFC_B or
+                          NfcAdapter.FLAG_READER_NFC_F or
+                          NfcAdapter.FLAG_READER_NFC_V,
+                      null
+                  )
+              }
+
+              override fun onPause() {
+                  super.onPause()
+                  nfcAdapter.disableReaderMode(this)
+              }
+
+              override fun onTagDiscovered(tag: Tag) {
+                  val uid = tag.id.joinToString(":") { "%02X".format(it) }
+                  val techList = tag.techList.joinToString(", ")
+
+                  var ndefText = "нет NDEF-данных"
+                  val ndef = Ndef.get(tag)
+                  if (ndef != null) {
+                      try {
+                          ndef.connect()
+                          val message = ndef.cachedNdefMessage
+                          if (message != null && message.records.isNotEmpty()) {
+                              val payload = message.records[0].payload
+                              ndefText = String(payload, Charsets.UTF_8)
+                          }
+                          ndef.close()
+                      } catch (e: Exception) {
+                          ndefText = "ошибка чтения NDEF: " + e.message
+                      }
+                  }
+
+                  runOnUiThread {
+                      resultText.text = "UID: " + uid + "\nТехнологии: " + techList + "\nNDEF: " + ndefText
+                  }
+              }
+          }
+          EOF
+
+          cat > app/src/main/java/com/example/nfcdemo/MyHostApduService.kt << 'EOF'
+          package com.example.nfcdemo
+
+          import android.nfc.cardemulation.HostApduService
+          import android.os.Bundle
+
+          class MyHostApduService : HostApduService() {
+              override fun processCommandApdu(commandApdu: ByteArray, extras: Bundle?): ByteArray {
+                  return byteArrayOf(0x90.toByte(), 0x00.toByte())
+              }
+              override fun onDeactivated(reason: Int) {}
+          }
+          EOF
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v3
+
+      - name: Build debug APK
+        run: gradle assembleDebug
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: app-debug
+          path: app/build/outputs/apk/debug/app-debug.apk
